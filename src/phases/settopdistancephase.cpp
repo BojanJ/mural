@@ -26,6 +26,13 @@ void SetTopDistancePhase::setPulleyDiameter(AsyncWebServerRequest *request) {
 void SetTopDistancePhase::setServo(AsyncWebServerRequest *request) {
     const AsyncWebParameter* p = request->getParam(0);
     int angle = p->value().toInt();
+#if MURAL_SERVO_360
+    if (angle == 0 || angle == 90) {
+        pen->stop();
+        request->send(200, "text/plain", "OK");
+        return;
+    }
+#endif
     pen->setRawValue(angle);
     request->send(200, "text/plain", "OK"); 
 }

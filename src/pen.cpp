@@ -44,12 +44,127 @@ void doSlowMove(Pen* pen, int startDegree, int targetDegree, int speedDegPerSec)
 }
 
 
+#if MURAL_SERVO_360
+
+void Pen::write360(int pulseUs) {
+    if (!servo->attached()) {
+        servo->attach(PEN_SERVO_PIN);
+    }
+    servo->writeMicroseconds(pulseUs);
+}
+
+void Pen::stop() {
+    if (servo->attached()) {
+        servo->writeMicroseconds(SERVO_360_STOP_US);
+        delay(20); // Let one full 50 Hz frame brake the servo before optional detach
+    }
+#if SERVO_360_DETACH_WHEN_STOPPED
+    if (servo->attached()) {
+        servo->detach();
+    }
+#endif
+}
+
+void Pen::runTimedMove(int pulseUs, unsigned long durationMs) {
+    if (durationMs == 0) {
+        return;
+    }
+    if (durationMs > 1500) {
+        durationMs = 1500;
+    }
+    write360(pulseUs);
+    delay(durationMs);
+    stop();
+}
+
+Pen::Pen()
+{
+    servo = new Servo();
+    servo->attach(PEN_SERVO_PIN);
+    stop();
+    currentPosition = 90;
+    lastCalibValue = 70;
+    totalCalibMs = 0;
+    moveMs = SERVO_360_MOVE_MS;
+    penIsDown = false;
+}
+
+void Pen::setRawValue(int rawValue) {
+    // PenCalibrationScreen sends 70 on mount and decrements as slider increases (70 -> 0).
+    // Convert each change into a short bounded timed pulse instead of leaving the servo spinning.
+    int delta = lastCalibValue - rawValue; // > 0 = toward wall (down), < 0 = away (up)
+    lastCalibValue = rawValue;
+    currentPosition = rawValue;
+
+    if (delta == 0) {
+        stop();
+        return;
+    }
+
+    unsigned long durationMs = (unsigned long)(delta > 0 ? delta : -delta) * SERVO_360_STEP_MS;
+    // Keep HTTP-triggered calibration nudges brief to prevent carriage jams or watchdog trips.
+    if (durationMs > 400) {
+        durationMs = 400;
+    }
+
+    if (delta > 0) {
+        runTimedMove(SERVO_360_STOP_US + SERVO_360_DOWN_OFFSET_US, durationMs);
+        totalCalibMs += durationMs;
+    } else {
+        runTimedMove(SERVO_360_STOP_US + SERVO_360_UP_OFFSET_US, durationMs);
+        totalCalibMs = (durationMs >= totalCalibMs) ? 0 : (totalCalibMs - durationMs);
+    }
+}
+
+void Pen::setPenDistance(int value) {
+    Serial.println("360 servo calibrated (raw=" + String(value) + ", totalCalibMs=" + String(totalCalibMs) + ")");
+    this->penDistance = value;
+    this->moveMs = (totalCalibMs >= 40) ? (totalCalibMs > 1500 ? 1500 : totalCalibMs) : SERVO_360_MOVE_MS;
+    this->penIsDown = true;
+}
+
+void Pen::slowUp() {
+    if (penDistance == -1) {
+        throw std::invalid_argument("not ready");
+    }
+    if (!penIsDown) {
+        return;
+    }
+    runTimedMove(SERVO_360_STOP_US + SERVO_360_UP_OFFSET_US, moveMs);
+    delay(50);
+    penIsDown = false;
+    currentPosition = 90;
+}
+
+void Pen::slowDown() {
+    if (penDistance == -1) {
+        throw std::invalid_argument("not ready");
+    }
+    if (penIsDown) {
+        return;
+    }
+    runTimedMove(SERVO_360_STOP_US + SERVO_360_DOWN_OFFSET_US, moveMs);
+    delay(50);
+    penIsDown = true;
+    currentPosition = penDistance;
+}
+
+bool Pen::isDown() {
+    return penIsDown;
+}
+
+#else
+
 Pen::Pen()
 {
     servo = new Servo();
     servo->attach(PEN_SERVO_PIN);
     servo->write(70);
     currentPosition = 70;
+}
+
+void Pen::stop() {
+    // No-op for standard 180° positional servo (holds commanded angle).
 }
 
 void Pen::setRawValue(int rawValue) {
@@ -83,3 +198,5 @@ void Pen::slowDown() {
 bool Pen::isDown() {
     return currentPosition == penDistance;
 }
+
+#endif
