@@ -62,6 +62,8 @@ void Pen::stop() {
     if (servo->attached()) {
         servo->detach();
     }
+    pinMode(PEN_SERVO_PIN, OUTPUT);
+    digitalWrite(PEN_SERVO_PIN, LOW);
 #endif
 }
 
@@ -80,8 +82,15 @@ void Pen::runTimedMove(int pulseUs, unsigned long durationMs) {
 Pen::Pen()
 {
     servo = new Servo();
+#if SERVO_360_DETACH_WHEN_STOPPED
+    // Keep PWM idle LOW on boot so a 360° servo whose deadband isn't exactly
+    // SERVO_360_STOP_US does not twitch at startup.
+    pinMode(PEN_SERVO_PIN, OUTPUT);
+    digitalWrite(PEN_SERVO_PIN, LOW);
+#else
     servo->attach(PEN_SERVO_PIN);
     stop();
+#endif
     currentPosition = 90;
     lastCalibValue = 70;
     totalCalibMs = 0;
